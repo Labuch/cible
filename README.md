@@ -1,0 +1,106 @@
+# Cible
+
+Jeu de rapidité de 2 à 8 joueurs, chacun sur son téléphone : chacun son tour, 5 secondes pour répondre, les autres jugent. Serveur de jeu Go sur ws-game.
+
+En ligne : https://cible.labuch.fr
+
+## Contenu
+
+```text
+web/          le front (Vite, React)
+server/       module Go : cmd/cible, internal/cible (engine)
+deploy/       mise en ligne (voir plus bas)
+```
+
+## Développement local
+
+Le serveur et le front tournent chacun dans leur terminal, le serveur sur son port de production (`PORT` de `deploy/.env`) :
+
+```bash
+cd server && PORT=8112 go run ./cmd/cible
+```
+
+```bash
+cd web && npm ci && VITE_WS_PORT=8112 npm run dev -- --host
+```
+
+Le front joint le serveur sur la machine qui sert la page : avec `--host`, un téléphone ou une tablette du réseau local joue aussi, en ouvrant l'adresse réseau qu'affiche Vite.
+
+Sans PostgreSQL joignable, le serveur garde les rooms en mémoire ; avec les variables `PG*` de `deploy/server.env.example`, il les sauvegarde comme en production.
+
+```bash
+cd server && go test ./...
+```
+
+Pour construire exactement ce qui partirait en production, sans rien installer (résultat dans `dist-deploy/`) :
+
+```bash
+./deploy/update.sh --build-only
+```
+
+## Mise en ligne
+
+Le VPS construit lui-même le dépôt cloné, puis le sert : nginx devant, le serveur en service systemd `cible`. Le socle commun (paquets, nginx, certbot, bases, tableau des ports) se prépare une fois avec le dépôt `infra`.
+
+| Fichier | Rôle |
+| --- | --- |
+| `deploy/.env` | Identité de déploiement : sous-domaine `cible`, port `8112`, fronts, serveur. Versionné, sans secret |
+| `deploy/install.sh` | Pose la configuration sur le VPS : réglages du serveur, unité systemd, certificat, bloc nginx. Sans risque à relancer |
+| `deploy/update.sh` | Récupère main, construit, remplace le web et le serveur, vérifie qu'ils répondent |
+| `deploy/nginx.conf.template` | Bloc nginx : le front en fichiers, `/api/` vers le serveur (préfixe retiré) |
+| `deploy/app.service.template` | Unité systemd du serveur |
+| `deploy/server.env.example` | Modèle des réglages et secrets du serveur, posés dans `/etc/cible/server.env` |
+
+`install.sh` et `update.sh` sont les mêmes dans tous les dépôts ; ce qui est propre à celui-ci tient dans `deploy/.env` et les gabarits.
+
+| Sur le VPS | Chemin |
+| --- | --- |
+| Dépôt cloné | où tu veux, par exemple `~/apps/cible` |
+| Web | `/var/www/cible.labuch.fr` |
+| Serveur | `/opt/cible/bin/cible` |
+| Réglages | `/etc/cible/server.env` (root, 600) |
+| Journaux | `journalctl -u cible`, `/var/log/nginx/cible.labuch.fr.access.log` |
+
+### Première installation
+
+Une fois, dans l'ordre, sur un VPS où le socle `infra` est en place.
+
+**1. DNS.** Chez OVH, dans la zone labuch.fr : un enregistrement `A` `cible` vers l'IP du VPS (et `AAAA` s'il a une IPv6). Vérifier avant la suite : `dig +short cible.labuch.fr`.
+
+**2. Configuration.** Cloner le dépôt sur le VPS, puis :
+
+```bash
+./deploy/install.sh
+```
+
+La première fois, il crée `/etc/cible/server.env` depuis `deploy/server.env.example` et s'arrête : remplacer chaque `change-me` (`sudo nano /etc/cible/server.env`), puis relancer `./deploy/install.sh`. Il installe alors l'unité systemd, obtient le certificat de `cible.labuch.fr` et pose le bloc nginx.
+
+**3. Premier envoi du code :**
+
+```bash
+./deploy/update.sh
+```
+
+**4. Vérifier.** `curl https://cible.labuch.fr/api/health` répond ; le site s'ouvre et une partie se lance à deux onglets.
+
+### Mettre à jour
+
+Pousser sur main, puis sur le VPS, depuis le dépôt cloné :
+
+```bash
+./deploy/update.sh
+```
+
+Le script refuse de partir si le dépôt du VPS n'est pas sur main ou si un fichier suivi y a été modifié. Un changement dans `deploy/` (bloc nginx, unité, `.env`) demande d'abord `./deploy/install.sh`.
+
+Une mise en ligne redémarre le seul serveur de ce jeu : les autres jeux ne voient rien. Avant de s'arrêter, le serveur écrit en base l'état des rooms ; les joueurs voient une courte coupure, puis leur front se reconnecte.
+
+### En cas de problème
+
+`journalctl -u cible -n 50` pour le serveur, `/var/log/nginx/cible.labuch.fr.error.log` pour nginx. Le serveur seul, sans nginx : `curl http://127.0.0.1:8112/health` sur le VPS.
+
+## À savoir
+
+- **ws-game** vient du module `github.com/Labuch/wsgame`, à la version écrite dans `server/go.mod`. Ce jeu ne change de version que quand on le décide : `cd server && go get github.com/Labuch/wsgame@vX.Y.Z && go mod tidy`, puis tests et mise en ligne. Le README de `wsgame` explique comment travailler sur les deux à la fois.
+- **Le front parle au serveur sous `/api/`** : `VITE_WS_URL=wss://cible.labuch.fr/api` au build (posé par `update.sh`), donc `/api/ws/{id}` pour le websocket et `/api/room/{id}` en HTTP. Le préfixe évite toute collision avec les pages du front, comme `/room/{code}`.
+- **Les rooms** sont sauvegardées dans le schéma `ws-game`, partagé par tous les jeux : chaque serveur ne nettoie que les rooms de son jeu.
