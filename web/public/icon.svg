@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <!-- Fond plein : l'icône sert aussi de « maskable », le motif reste dans le
+       cercle de sûreté (rayon 205 autour du centre). -->
+  <rect width="512" height="512" fill="#12131c"/>
+  <circle cx="256" cy="256" r="168" fill="#ff4b4b"/>
+  <circle cx="256" cy="256" r="126" fill="#f4efe6"/>
+  <circle cx="256" cy="256" r="84" fill="#ff4b4b"/>
+  <circle cx="256" cy="256" r="42" fill="#f4efe6"/>
+</svg>
